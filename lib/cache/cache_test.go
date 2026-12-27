@@ -238,7 +238,7 @@ func TestCacheGetCacheKeyWhenKeyIsStruct(t *testing.T) {
 	computedKey := cache.getCacheKey(key)
 
 	// Then
-	assert.Equal(t, "8144fe5310cf0e62ac83fd79c113aad2", computedKey)
+	assert.Equal(t, "45038594f9ee7f80aab838a9badb46d5", computedKey)
 }
 
 type StructWithGenerator struct{}

@@ -2,7 +2,7 @@ package cache
 
 import (
 	"context"
-	"crypto"
+	"crypto/md5"
 	"errors"
 	"fmt"
 	"io"
@@ -173,9 +173,12 @@ func castValue[T any](value any) (T, error) {
 
 // checksum hashes a given object into a string
 func checksum(object any) string {
-	digester := crypto.MD5.New()
+	digester := md5.New()
 	fmt.Fprint(digester, reflect.TypeOf(object))
-	fmt.Fprint(digester, object)
+	// %#v quotes strings and names struct fields, so keys that only differ
+	// in where a field boundary falls ({"a b", "c"} versus {"a", "b c"})
+	// do not hash to the same cache key.
+	fmt.Fprintf(digester, "%#v", object)
 	hash := digester.Sum(nil)
 
 	return fmt.Sprintf("%x", hash)
