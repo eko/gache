@@ -486,11 +486,11 @@ func TestCacheChecksum(t *testing.T) {
 		expectedHash string
 	}{
 		{value: 273273623, expectedHash: "a187c153af38575778244cb3796536da"},
-		{value: "hello-world", expectedHash: "f31215be6928a6f6e0c7c1cf2c68054e"},
-		{value: []byte(`hello-world`), expectedHash: "f097ebac995e666eb074e019cd39d99b"},
-		{value: struct{ Label string }{}, expectedHash: "2938da2beee350d6ea988e404109f428"},
-		{value: struct{ Label string }{Label: "hello-world"}, expectedHash: "4119a1c8530a0420859f1c6ecf2dc0b7"},
-		{value: struct{ Label string }{Label: "hello-everyone"}, expectedHash: "1d7e7ed4acd56d2635f7cb33aa702bdd"},
+		{value: "hello-world", expectedHash: "0ba4a4b0f6a8186d8b2edeb4c9aae455"},
+		{value: []byte(`hello-world`), expectedHash: "d412b35f72066076b2f71505971b8d8c"},
+		{value: struct{ Label string }{}, expectedHash: "28389ee5ca3741d467ee474ebd243a2f"},
+		{value: struct{ Label string }{Label: "hello-world"}, expectedHash: "26804dbf8c2f2d132d8a597b9b4b29ae"},
+		{value: struct{ Label string }{Label: "hello-everyone"}, expectedHash: "4766059729f48847406a96551fa3b290"},
 	}
 
 	for _, tc := range testCases {
@@ -498,6 +498,24 @@ func TestCacheChecksum(t *testing.T) {
 
 		assert.Equal(t, tc.expectedHash, value)
 	}
+}
+
+func TestCacheChecksumDistinguishesFieldBoundaries(t *testing.T) {
+	type key struct {
+		First  string
+		Second string
+	}
+
+	// The default formatting of both keys is "{a b c}": without quoted
+	// fields they would share the same cache key and overwrite each other.
+	assert.NotEqual(t,
+		checksum(key{First: "a b", Second: "c"}),
+		checksum(key{First: "a", Second: "b c"}),
+	)
+	assert.NotEqual(t,
+		checksum([]string{"a b", "c"}),
+		checksum([]string{"a", "b c"}),
+	)
 }
 
 func TestChainSetWhenErrorInChain(t *testing.T) {
