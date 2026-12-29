@@ -477,3 +477,46 @@ func TestLoadableClearReleasesValuesWaitingToBeSet(t *testing.T) {
 	_, found := cacheLoadable.setCache.Load("my-key")
 	assert.False(t, found)
 }
+
+func TestLoadableSetterDoesNotOverwriteNewerChange(t *testing.T) {
+	ctx := context.Background()
+
+	tests := map[string]struct {
+		expect func(m *mockcache.MockCacheInterface[any])
+		change func(c *LoadableCache[any]) error
+	}{
+		"set": {
+			expect: func(m *mockcache.MockCacheInterface[any]) { m.EXPECT().Set(ctx, "my-key", "new").Return(nil) },
+			change: func(c *LoadableCache[any]) error { return c.Set(ctx, "my-key", "new") },
+		},
+		"delete": {
+			expect: func(m *mockcache.MockCacheInterface[any]) { m.EXPECT().Delete(ctx, "my-key").Return(nil) },
+			change: func(c *LoadableCache[any]) error { return c.Delete(ctx, "my-key") },
+		},
+		"clear": {
+			expect: func(m *mockcache.MockCacheInterface[any]) { m.EXPECT().Clear(ctx).Return(nil) },
+			change: func(c *LoadableCache[any]) error { return c.Clear(ctx) },
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a loaded value that waits to be stored
+			cache1 := mockcache.NewMockCacheInterface[any](gomock.NewController(t))
+			tt.expect(cache1)
+
+			cache := NewLoadable[any](nil, cache1)
+			defer cache.Close()
+
+			item := &loadableKeyValue[any]{key: "my-key", value: "old"}
+			cache.setCache.Store("my-key", item)
+
+			// When
+			err := tt.change(cache)
+			cache.setItem(item)
+
+			// Then the mock has not received the old value
+			assert.Nil(t, err)
+		})
+	}
+}
