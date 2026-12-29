@@ -20,6 +20,9 @@ type loadableKeyValue[T any] struct {
 	key     any
 	value   T
 	options []store.Option
+
+	mu      sync.Mutex
+	dropped bool // set when a newer Set, Delete or Clear makes this value outdated
 }
 
 type LoadFunction[T any] func(ctx context.Context, key any) (T, []store.Option, error)
@@ -85,10 +88,28 @@ func (c *LoadableCache[T]) drain() {
 // setItem stores a loaded value into the cache and releases it from the
 // temporary-while-setter-works cache
 func (c *LoadableCache[T]) setItem(item *loadableKeyValue[T]) {
-	c.Set(context.Background(), item.key, item.value, item.options...)
+	item.mu.Lock()
+	if !item.dropped {
+		c.cache.Set(context.Background(), item.key, item.value, item.options...)
+	}
+	item.mu.Unlock()
 
-	cacheKey := c.getCacheKey(item.key)
-	c.setCache.Delete(cacheKey)
+	c.setCache.CompareAndDelete(c.getCacheKey(item.key), item)
+}
+
+// dropPending forgets a loaded value that waits to be stored in the main cache,
+// so that the setter cannot overwrite a newer change of the same key with it.
+// If the setter is storing it right now, dropPending waits for it to finish.
+func (c *LoadableCache[T]) dropPending(cacheKey string) {
+	v, ok := c.setCache.LoadAndDelete(cacheKey)
+	if !ok {
+		return
+	}
+	if item, ok := v.(*loadableKeyValue[T]); ok {
+		item.mu.Lock()
+		item.dropped = true
+		item.mu.Unlock()
+	}
 }
 
 // Get returns the object stored in cache if it exists
@@ -99,7 +120,7 @@ func (c *LoadableCache[T]) Get(ctx context.Context, key any) (T, error) {
 		func() (any, error) {
 			// try temporary-while-setter-works cache
 			if v, ok := c.setCache.Load(cacheKey); ok {
-				return v, nil
+				return v.(*loadableKeyValue[T]).value, nil
 			}
 			// try main cache
 			if v, err := c.cache.Get(ctx, key); err == nil {
@@ -109,14 +130,15 @@ func (c *LoadableCache[T]) Get(ctx context.Context, key any) (T, error) {
 			if value, options, err := c.loadFunc(ctx, key); err == nil {
 
 				// cache locally until main cache is set
-				c.setCache.Store(cacheKey, value)
-
-				select {
-				case c.setChannel <- &loadableKeyValue[T]{
+				item := &loadableKeyValue[T]{
 					key:     key,
 					value:   value,
 					options: options,
-				}:
+				}
+				c.setCache.Store(cacheKey, item)
+
+				select {
+				case c.setChannel <- item:
 				case <-c.done:
 					// no setter left to hand the value over to, do not retain it
 					c.setCache.Delete(cacheKey)
@@ -145,6 +167,8 @@ func (c *LoadableCache[T]) Get(ctx context.Context, key any) (T, error) {
 
 // Set sets a value in available caches
 func (c *LoadableCache[T]) Set(ctx context.Context, key any, object T, options ...store.Option) error {
+	c.dropPending(c.getCacheKey(key))
+
 	return c.cache.Set(ctx, key, object, options...)
 }
 
@@ -152,7 +176,7 @@ func (c *LoadableCache[T]) Set(ctx context.Context, key any, object T, options .
 func (c *LoadableCache[T]) Delete(ctx context.Context, key any) error {
 	// Drop the value possibly waiting to be stored in the main cache, otherwise
 	// a following Get would serve the value that has just been deleted.
-	c.setCache.Delete(c.getCacheKey(key))
+	c.dropPending(c.getCacheKey(key))
 
 	return c.cache.Delete(ctx, key)
 }
@@ -164,7 +188,10 @@ func (c *LoadableCache[T]) Invalidate(ctx context.Context, options ...store.Inva
 
 // Clear resets all cache data
 func (c *LoadableCache[T]) Clear(ctx context.Context) error {
-	c.setCache.Clear()
+	c.setCache.Range(func(cacheKey, _ any) bool {
+		c.dropPending(cacheKey.(string))
+		return true
+	})
 
 	return c.cache.Clear(ctx)
 }
